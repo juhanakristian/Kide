@@ -1,0 +1,110 @@
+#include "Kide.h"
+#include "IPlug_include_in_plug_src.h"
+#include "IControls.h"
+
+Kide::Kide(const InstanceInfo& info)
+: iplug::Plugin(info, MakeConfig(kNumParams, kNumPresets))
+{
+  GetParam(kParamGain)->InitDouble("Gain", 100., 0., 100.0, 0.01, "%");
+
+#if IPLUG_DSP
+  SetTailSize(4410000);
+#endif
+
+#if IPLUG_EDITOR // http://bit.ly/2S64BDd
+  mMakeGraphicsFunc = [&]() {
+    return MakeGraphics(*this, PLUG_WIDTH, PLUG_HEIGHT, PLUG_FPS, GetScaleForScreen(PLUG_WIDTH, PLUG_HEIGHT));
+  };
+
+  mLayoutFunc = [&](IGraphics* pGraphics) {
+
+    auto actionFunc = [&](IControl* pCaller) {
+      static bool onoff = false;
+      onoff = !onoff;
+      IMidiMsg msg;
+      constexpr int pitches[3] = {60, 65, 67};
+
+      for (int i = 0; i<3; i++)
+      {
+        if(onoff)
+          msg.MakeNoteOnMsg(pitches[i], 60, 0);
+        else
+          msg.MakeNoteOffMsg(pitches[i], 0);
+
+        SendMidiMsgFromUI(msg);
+      }
+
+      SplashClickActionFunc(pCaller);
+    };
+
+    pGraphics->LoadFont("Roboto-Regular", ROBOTO_FN);
+    pGraphics->AttachPanelBackground(COLOR_GRAY);
+    pGraphics->AttachControl(new IVButtonControl(pGraphics->GetBounds().GetPadded(-10), actionFunc, "Trigger Chord"));
+  };
+#endif
+}
+
+void Kide::SendNoteOn(int step, int offset) {
+  IMidiMsg msg;
+
+  int note = rand() % 100;
+
+  msg.MakeNoteOnMsg(note, 100, 0);
+  msg.mOffset = offset;
+
+  SendMidiMsg(msg);
+}
+
+#if IPLUG_DSP
+void Kide::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
+{
+  const double gain = GetParam(kParamGain)->Value() / 100.;
+  const int nChans = NOutChansConnected();
+
+  const double samplesPerBeat = GetSamplesPerBeat();
+  const double samplePos = GetSamplePos();
+
+  for (auto s = 0; s < nFrames; s++) {
+    double globalSample = samplePos + s;
+
+    double samplesPerStep = samplesPerBeat / 8.0;
+
+    int step = (int)(globalSample / samplesPerStep) % 16;
+
+    if (step != mPrevStep) {
+      mPrevStep = step;
+      SendNoteOn(step, s);
+    }
+
+    // for (auto c = 0; c < nChans; c++) {
+    //   outputs[c][s] = outputs[c][s] * gain;
+    // }
+  }
+}
+
+void Kide::ProcessMidiMsg(const IMidiMsg& msg)
+{
+  TRACE;
+
+  int status = msg.StatusMsg();
+
+  switch (status)
+  {
+    case IMidiMsg::kNoteOn:
+    case IMidiMsg::kNoteOff:
+    case IMidiMsg::kPolyAftertouch:
+    case IMidiMsg::kControlChange:
+    case IMidiMsg::kProgramChange:
+    case IMidiMsg::kChannelAftertouch:
+    case IMidiMsg::kPitchWheel:
+    {
+      goto handle;
+    }
+    default:
+      return;
+  }
+
+handle:
+  SendMidiMsg(msg);
+}
+#endif
